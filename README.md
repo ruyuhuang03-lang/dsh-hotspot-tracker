@@ -27,6 +27,10 @@
 ## 安装
 
 ```bash
+# 方式一（发布 npm 后推荐）
+dsh plugin --profile <your-profile> add dsh-hotspot-tracker
+
+# 方式二（直接装 GitHub 源码）
 dsh plugin --profile <your-profile> add github:ruyuhuang03-lang/dsh-hotspot-tracker
 ```
 
@@ -65,7 +69,7 @@ dsh plugin --profile <your-profile> add github:ruyuhuang03-lang/dsh-hotspot-trac
 
 ```yaml
 - id: hotspot-tracker
-  name: '@local/hotspot-tracker'
+  name: 'dsh-hotspot-tracker'
   config:
     baseToken: NcElb3DmdazUAtsSUhxc2A0Bnxg
     baseTableId: tblqLkFngrZ6qf9k
