@@ -5,7 +5,7 @@
  * 榜单支持时间窗与最低点赞筛选；每条可让模型出一张选题拆解卡。
  */
 window.__ModuleLoader__.load({
-  id: '@local/hotspot-tracker',
+  id: 'dsh-hotspot-tracker',
   factory(require) {
     const React = require('react')
     const h = React.createElement
