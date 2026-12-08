@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "热点追踪器：按主题抓取小红书/抖音/B站热点，AI 生成关键词、去重入多维表格、按互动量排行与拆解。",
+  "description": "热点追踪器：输入主题 → AI 生成关键词 → 抓取小红书/抖音/B站 → 去重写入飞书多维表格 → 内容级拆解（本地语音识别，离线免费）",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
@@ -30,5 +30,18 @@
       "inject": []
     }
   },
-  "license": "MIT"
+  "license": "MIT",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "hotspot",
+    "trend",
+    "crawler",
+    "xiaohongshu",
+    "douyin",
+    "bilibili",
+    "feishu",
+    "base"
+  ]
 }
