@@ -96,4 +96,6 @@ dsh plugin --profile <your-profile> add github:ruyuhuang03-lang/dsh-hotspot-trac
 
 ## 许可
 
+插件代码 **MIT**，见仓库根目录 `LICENSE`。
+
 插件代码 MIT。但它依赖的 MediaCrawler 是「非商用学习许可」，**整体不可用于商业用途**；接入自建应用（bot）与共享时请自行确认平台条款。

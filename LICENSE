@@ -1,0 +1,31 @@
+MIT License
+
+Copyright (c) 2026 ruyuhuang03-lang
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---
+
+依赖声明 / Dependency notice
+
+本插件自身以 MIT 发布，但它依赖外部采集器 MediaCrawler
+(https://github.com/NanmiCoder/MediaCrawler)，该项目的许可为
+"非商用学习许可"。因此把本插件用于实际数据抓取时，整体使用场景
+不得超出 MediaCrawler 的许可范围（学习、研究、内部使用），
+不可直接用于商业产品。商用请自行获得相应授权或替换采集器。

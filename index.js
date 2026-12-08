@@ -956,6 +956,41 @@ export function apply(ctx, config = {}) {
     return { text, source: `B站 AI 字幕（${body.body.length} 句）`, title }
   }
 
+  /** B站音频流地址：view 取 cid → playurl 取 dash.audio。用于没有 AI 字幕时走本地 STT。 */
+  async function biliAudioUrl(url) {
+    const m = String(url).match(/(BV[0-9A-Za-z]+)|(av\d+)/)
+    if (!m) throw new Error('不是可识别的 B站视频链接')
+    const cookie = await ensureBiliCookie()
+    const headers = { 'user-agent': 'Mozilla/5.0', referer: 'https://www.bilibili.com/', cookie }
+    const idParam = m[1] ? `bvid=${m[1]}` : `aid=${String(m[2]).replace('av', '')}`
+    const view = await (await fetch(`https://api.bilibili.com/x/web-interface/view?${idParam}`, { headers })).json()
+    if (view.code !== 0) throw new Error(`取视频信息失败：${view.message}`)
+    const { bvid, cid } = view.data
+    const play = await (await fetch(`https://api.bilibili.com/x/player/playurl?bvid=${bvid}&cid=${cid}&fnval=16&fourk=1`, { headers })).json()
+    if (play.code !== 0) throw new Error(`取音频流失败：${play.message}`)
+    const audios = play?.data?.dash?.audio ?? []
+    if (!audios.length) throw new Error('这条 B站视频没有音频流')
+    const best = audios.sort((a, b) => (b.bandwidth ?? 0) - (a.bandwidth ?? 0))[0]
+    return best.baseUrl ?? best.base_url ?? ''
+  }
+
+  /** 解析一条内容可用的音频来源：直接用视频地址，或 B站 现场取音频流。 */
+  async function audioSourceOf(item) {
+    // B站：videoUrl 只是页面地址，必须现场换音频流（并带 cookie）
+    if (item.platform === 'B站' && item.url) {
+      const url = await biliAudioUrl(item.url)
+      const cookie = await ensureBiliCookie()
+      return { url, referer: 'https://www.bilibili.com/', cookie }
+    }
+    if (item.videoUrl) {
+      return {
+        url: item.videoUrl,
+        referer: item.platform === '小红书' ? 'https://www.xiaohongshu.com/' : item.platform === '抖音' ? 'https://www.douyin.com/' : 'https://www.bilibili.com/',
+      }
+    }
+    return null
+  }
+
   const backfillKeys = new Set()
 
   /** 批量补「AI拆解」：已有缓存的直接回写，其余逐条生成。后台跑，进度写进 backfill。 */
@@ -998,18 +1033,19 @@ export function apply(ctx, config = {}) {
   async function transcribeItem(item) {
     const stt = ctx.get('speechToText')
     if (!stt) throw new Error('当前宿主没有语音识别服务（speechToText）')
-    const src = String(item.videoUrl ?? '').trim()
-    if (!src) throw new Error('这条没有视频地址，无法转写')
+    const source = await audioSourceOf(item)
+    if (!source?.url) throw new Error('这条没有可用的音频来源，无法转写')
+    const src = String(source.url).trim()
     const dir = path.join(tmpdir(), `hotspot-stt-${Date.now()}`)
     await mkdir(dir, { recursive: true })
     const wav = path.join(dir, 'audio.wav')
     try {
       // 直接让 ffmpeg 从远端拉流并只取音轨，避免整段视频落盘
-      const referer = item.platform === '小红书' ? 'https://www.xiaohongshu.com/' : item.platform === '抖音' ? 'https://www.douyin.com/' : 'https://www.bilibili.com/'
+      const referer = source.referer
       const ff = await runProcess(settings.ffmpegPath, [
         '-y',
         '-user_agent', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/124 Safari/537.36',
-        '-headers', `Referer: ${referer}\r\n`,
+        '-headers', `Referer: ${referer}\r\n${source.cookie ? `Cookie: ${source.cookie}\r\n` : ''}`,
         '-i', src,
         '-vn', '-ac', '1', '-ar', '16000', '-t', String(Number(settings.sttMaxSeconds) || 600),
         '-f', 'wav', wav,
@@ -1085,7 +1121,7 @@ export function apply(ctx, config = {}) {
         log.warn(`[hotspot] bili transcript failed: ${error?.message ?? error}`)
       }
     }
-    if (!material && item?.videoUrl) {
+    if (!material && (item?.videoUrl || item?.platform === 'B站')) {
       try {
         const t = await transcribeItem(item)
         if (t.text && t.text.length > 20) {
@@ -1594,7 +1630,7 @@ export function apply(ctx, config = {}) {
 
   const deepTool = {
     name: 'hotspot_deep',
-    description: '对榜单里的一条内容做"内容级"深读：调 linkdigest 读取标题/逐字稿/要点后，用模型出拆解卡。无 API key 时只能拿到免费摘要（每天 2 次）。',
+    description: '对榜单里的一条内容做「内容级」深读：按可用材料自动升级——笔记正文/视频文案 → B站 AI 字幕 → 本机 SenseVoice 转写（离线免费）→ linkdigest（可选付费兜底），再用模型出拆解卡。',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -1706,7 +1742,13 @@ export function apply(ctx, config = {}) {
       let item
       if (/^https?:\/\//i.test(raw) && /(douyin|xhscdn|xiaohongshu|bilibili)/i.test(raw)) {
         // 直接给的是媒体/页面地址：当作视频源
-        item = { videoUrl: raw, platform: /douyin/i.test(raw) ? '抖音' : /xiaohongshu|xhscdn/i.test(raw) ? '小红书' : 'B站' }
+        const isBili = /bilibili/i.test(raw)
+        item = {
+          url: raw,
+          platform: isBili ? 'B站' : /douyin/i.test(raw) ? '抖音' : '小红书',
+          // B站 的页面地址不能直接当媒体源，交给音频解析
+          videoUrl: isBili ? '' : raw,
+        }
       } else {
         const state = await readState()
         item = (state.items || []).find((i) => i.id === raw || i.url === raw || String(i.title || '').includes(raw))
