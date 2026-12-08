@@ -35,7 +35,8 @@ const DEFAULTS = {
   // 本地语音识别：用 DSH 自带 speechToText（sensevoice-local），离线免费
   ffmpegPath: '',
   sttLanguage: 'zh',
-  sttMaxSeconds: 600,
+  // 单条最多转写多少秒；0 表示不限。超过会明确标注截断
+  sttMaxSeconds: 1800,
   // 飞书：lark-cli 留空则从 PATH 自动找；Base 留空则首次同步时自动创建
   larkCli: '',
   baseToken: '',
@@ -1047,10 +1048,24 @@ export function apply(ctx, config = {}) {
         '-user_agent', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/124 Safari/537.36',
         '-headers', `Referer: ${referer}\r\n${source.cookie ? `Cookie: ${source.cookie}\r\n` : ''}`,
         '-i', src,
-        '-vn', '-ac', '1', '-ar', '16000', '-t', String(Number(settings.sttMaxSeconds) || 600),
+        '-vn', '-ac', '1', '-ar', '16000',
+        ...(Number(settings.sttMaxSeconds) > 0 ? ['-t', String(Number(settings.sttMaxSeconds))] : []),
         '-f', 'wav', wav,
       ], { timeoutMs: 300_000 })
       if (!existsSync(wav)) throw new Error(`拉流/转码失败：${(ff.output || '').slice(-160)}`)
+      // 探测总时长（失败就算了），用于标注"只转了前 N 分钟"
+      let totalSeconds = 0
+      try {
+        const probe = await runProcess(settings.ffmpegPath.replace(/ffmpeg$/, 'ffprobe'), [
+          '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0',
+          '-user_agent', 'Mozilla/5.0',
+          '-headers', `Referer: ${source.referer}\r\n${source.cookie ? `Cookie: ${source.cookie}\r\n` : ''}`,
+          src,
+        ], { timeoutMs: 20_000 })
+        totalSeconds = Math.round(Number(String(probe.output).trim().split(/\s+/).pop()) || 0)
+      } catch {
+        /* 探测失败不影响转写 */
+      }
       const whole = await readFile(wav)
       // 只取 PCM 数据，重建规范 44 字节头（provider 只认 canonical WAV）
       let dataStart = -1
@@ -1086,21 +1101,26 @@ export function apply(ctx, config = {}) {
         if (len > 0) pieces.push(makeWav(pcm.subarray(offset, offset + len)))
       }
       const texts = []
-      let totalSeconds = 0
+      let audioSeconds = 0
       for (const piece of pieces) {
         const controller = new AbortController()
         const timer = setTimeout(() => controller.abort(), 5 * 60_000)
         try {
           const spec = stt.resolve({ audio: piece, language: String(settings.sttLanguage || 'zh') })
           const result = await stt.transcribe(spec, controller.signal)
-          totalSeconds += Number(result?.audioSeconds) || 0
+          audioSeconds += Number(result?.audioSeconds) || 0
           const t = String(result?.text ?? '').trim()
           if (t) texts.push(t)
         } finally {
           clearTimeout(timer)
         }
       }
-      return { text: texts.join('\n'), seconds: totalSeconds }
+      return {
+        text: texts.join('\n'),
+        seconds: audioSeconds,
+        truncated: totalSeconds > 0 && totalSeconds > audioSeconds + 5,
+        totalSeconds,
+      }
     } finally {
       await rm(dir, { recursive: true, force: true }).catch(() => {})
     }
@@ -1125,7 +1145,10 @@ export function apply(ctx, config = {}) {
       try {
         const t = await transcribeItem(item)
         if (t.text && t.text.length > 20) {
-          material = { text: t.text, source: `口播转写（本地 STT，${Math.round(t.seconds)}s）` }
+          const label = t.truncated
+            ? `口播转写（本地 STT，已转 ${Math.round(t.seconds)}s / 全长约 ${Math.round(t.totalSeconds)}s，后半段未转）`
+            : `口播转写（本地 STT，${Math.round(t.seconds)}s）`
+          material = { text: t.text, source: label }
         }
       } catch (error) {
         log.warn(`[hotspot] 本地转写失败：${error?.message ?? error}`)
@@ -1756,7 +1779,13 @@ export function apply(ctx, config = {}) {
       if (!item) throw new Error('没找到这条内容')
       const out = await transcribeItem(item)
       const text = String(out.text ?? '')
-      const value = { text, seconds: Number(out.seconds) || 0, source: '本地 STT（sensevoice）' }
+      const value = {
+        text,
+        seconds: Number(out.seconds) || 0,
+        source: out.truncated
+          ? `本地 STT（已转 ${Math.round(out.seconds)}s / 全长约 ${Math.round(out.totalSeconds)}s，后半段未转）`
+          : '本地 STT（sensevoice）',
+      }
       if (!text) delete value.source
       return value
     },
