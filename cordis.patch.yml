@@ -1,0 +1,3 @@
+- insert:
+    - id: hotspot-tracker
+      name: '@local/hotspot-tracker'

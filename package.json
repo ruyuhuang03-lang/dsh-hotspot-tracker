@@ -1,0 +1,33 @@
+{
+  "name": "@local/hotspot-tracker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "热点追踪器：按主题抓取小红书/抖音/B站热点，AI 生成关键词、去重入多维表格、按互动量排行与拆解。",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "README.md",
+    "locale/*.json",
+    "docs",
+    "icon.svg"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": []
+    }
+  }
+}

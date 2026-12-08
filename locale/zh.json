@@ -1,0 +1,29 @@
+{
+  "meta": {
+    "title": "热点追踪器",
+    "description": "追踪任意主题在小红书/抖音/B站的热点：AI 生成关键词、抓取、去重入库、按互动量排行与拆解。",
+    "detail": "docs/DETAIL.md"
+  },
+  "panel": {
+    "title": "热点追踪器",
+    "subtitle": "三平台主题热点追踪与内容库",
+    "scan": "立即抓取",
+    "scanning": "抓取中…",
+    "empty": "还没有数据，点「立即抓取」跑一轮。",
+    "keywords": "关键词",
+    "save": "保存",
+    "saved": "已保存",
+    "platforms": "平台",
+    "all": "全部",
+    "lastRun": "上次抓取",
+    "items": "条",
+    "failed": "抓取失败",
+    "colTitle": "标题",
+    "colPlatform": "平台",
+    "colLikes": "点赞",
+    "colSaves": "收藏",
+    "colComments": "评论",
+    "colDate": "日期",
+    "open": "打开"
+  }
+}

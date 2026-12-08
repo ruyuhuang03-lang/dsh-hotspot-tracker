@@ -1,0 +1,29 @@
+{
+  "meta": {
+    "title": "Hotspot Tracker",
+    "description": "Track any topic across Xiaohongshu, Douyin and Bilibili: AI keywords, crawl, dedupe into a Base, rank and break down by engagement.",
+    "detail": "docs/DETAIL.md"
+  },
+  "panel": {
+    "title": "Hotspot Tracker",
+    "subtitle": "Cross-platform topic tracking and content library",
+    "scan": "Scan now",
+    "scanning": "Scanning…",
+    "empty": "No data yet. Run a scan to collect posts.",
+    "keywords": "Keywords",
+    "save": "Save",
+    "saved": "Saved",
+    "platforms": "Platforms",
+    "all": "All",
+    "lastRun": "Last scan",
+    "items": "posts",
+    "failed": "Scan failed",
+    "colTitle": "Title",
+    "colPlatform": "Platform",
+    "colLikes": "Likes",
+    "colSaves": "Saves",
+    "colComments": "Comments",
+    "colDate": "Date",
+    "open": "Open"
+  }
+}

@@ -1,0 +1,11 @@
+node_modules/
+*.log
+.DS_Store
+# 运行时数据：绝不提交
+state.json
+bili-cookie.json
+last-digest.json
+feishu-section.xml
+logs/
+browser_data/
+.venv/
