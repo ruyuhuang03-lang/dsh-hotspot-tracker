@@ -602,7 +602,8 @@ export function apply(ctx, config = {}) {
       if (existing.has(key)) continue
       fresh.push([
         key,
-        String(state.topic ?? settings.topic ?? ''),
+        // 用每行自己的主题；只有旧数据没有 topic 时才回落到当前主题
+        String(item.topic ?? state.topic ?? settings.topic ?? ''),
         String(item.keyword ?? ''),
         String(item.title ?? '').slice(0, 1000),
         String(item.desc ?? '').slice(0, 2000),
@@ -1262,7 +1263,9 @@ export function apply(ctx, config = {}) {
       topics: allTopics,
       keywords: state.keywords ?? [],
       total: rows.length,
-      items: ordered.slice(0, Number(limit) > 0 ? Number(limit) : 20),
+      items: ordered
+        .slice(0, Number(limit) > 0 ? Number(limit) : 20)
+        .map((item, i) => ({ ...item, rank: i + 1 })),
       insights: state.insights ?? {},
       stats: state.stats ?? null,
       base: state.base ?? null,
@@ -1332,6 +1335,8 @@ export function apply(ctx, config = {}) {
         platform: args?.platform,
         days: Number(args?.days) || 0,
         minLikes: Number(args?.minLikes) || 0,
+        topic: args?.topic,
+        diversify: !!args?.diversify,
       })
       const out = {
         total: snap.total,
