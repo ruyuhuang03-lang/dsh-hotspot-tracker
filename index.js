@@ -278,6 +278,11 @@ export function apply(ctx, config = {}) {
   settings.larkCli = settings.larkCli || detectLarkCli()
   settings.chromePath = settings.chromePath || detectChrome()
 
+  // 启动时把探测结果打出来，方便新机器排查"为什么没找到"
+  log.info(
+    `[hotspot] ready crawlerDir=${settings.crawlerDir || '(none)'} larkCli=${settings.larkCli || '(none)'} chrome=${settings.chromePath || '(none)'} base=${settings.baseToken || '(auto)'}`,
+  )
+
   let current = null
   let backfill = null
   let retryTimer = null
