@@ -27,7 +27,7 @@
 ## 安装
 
 ```bash
-dsh plugin --profile <your-profile> add github:<owner>/dsh-hotspot-tracker
+dsh plugin --profile <your-profile> add github:ruyuhuang03-lang/dsh-hotspot-tracker
 ```
 
 装完在插件配置里填（或留空自动探测）：
