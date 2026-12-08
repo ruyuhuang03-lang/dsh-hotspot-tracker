@@ -344,6 +344,8 @@ export function apply(ctx, config = {}) {
     let failure = null
     const seen = []
     const usageSamples = []
+    let callIn = 0
+    let callOut = 0
     const llm = (typeof ctx.get === 'function' ? ctx.get('llm') : null) || ctx.llm
     for await (const chunk of llm.stream({
       provider: route.provider,
@@ -355,8 +357,12 @@ export function apply(ctx, config = {}) {
       if (seen.length < 12) seen.push({ kind, keys: chunk && typeof chunk === 'object' ? Object.keys(chunk).slice(0, 12) : typeof chunk })
       if (String(kind).includes('usage') && usageSamples.length < 3) usageSamples.push(chunk)
       if (kind === 'usage' && chunk.usage) {
-        runUsage.input += Number(chunk.usage.inputTokens) || 0
-        runUsage.output += Number(chunk.usage.outputTokens) || 0
+        const i = Number(chunk.usage.inputTokens) || 0
+        const o = Number(chunk.usage.outputTokens) || 0
+        runUsage.input += i
+        runUsage.output += o
+        callIn += i
+        callOut += o
       }
       if (kind === 'text-delta') text += chunk.text ?? chunk.delta ?? ''
       else if (kind === 'finish') {
@@ -373,8 +379,39 @@ export function apply(ctx, config = {}) {
     } catch {
       /* 诊断文件写不了不影响调用 */
     }
+    await recordUsage(callIn, callOut)
     if (!text.trim() && failure) throw new Error(failure.message ?? failure.code ?? '模型调用失败')
     return text.trim()
+  }
+
+  /** 把所有直连模型调用的用量落到 state.stats（抓取之外的解读/深读也要记）。 */
+  async function recordUsage(inputTokens, outputTokens) {
+    const deltaIn = Number(inputTokens) || 0
+    const deltaOut = Number(outputTokens) || 0
+    if (!deltaIn && !deltaOut) return
+    try {
+      const st = await readState()
+      const cost = costOf({ input: deltaIn, output: deltaOut })
+      const prevTotal = st.stats?.total ?? { tokens: 0, costCny: 0 }
+      await writeState({
+        ...st,
+        stats: {
+          last: {
+            tokens: deltaIn + deltaOut,
+            inputTokens: deltaIn,
+            outputTokens: deltaOut,
+            costCny: Number(cost.toFixed(6)),
+            at: new Date().toISOString(),
+          },
+          total: {
+            tokens: (prevTotal.tokens ?? 0) + deltaIn + deltaOut,
+            costCny: Number(((prevTotal.costCny ?? 0) + cost).toFixed(6)),
+          },
+        },
+      })
+    } catch (error) {
+      log.warn(`[hotspot] 记账失败：${error?.message ?? error}`)
+    }
   }
 
   const costOf = (usage) =>
@@ -396,6 +433,7 @@ export function apply(ctx, config = {}) {
     { name: '链接', type: 'url' },
     { name: '批次', type: 'text' },
     { name: '抓取时间', type: 'text' },
+    { name: '本轮花费', type: 'text' },
     { name: '人工建议', type: 'text' },
     { name: '建议状态', type: 'select', options: [{ name: '待处理' }, { name: '已采纳' }] },
     { name: 'AI拆解', type: 'text' },
@@ -557,7 +595,7 @@ export function apply(ctx, config = {}) {
     // 2) 只保留新内容
     const batch = run?.id ?? `run-${Date.now()}`
     const stamp = new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })
-    const fields = ['内容ID', '主题', '关键词', '标题', '内容', '平台', '点赞', '收藏', '评论', '日期', '形态', '链接', '批次', '抓取时间']
+    const fields = ['内容ID', '主题', '关键词', '标题', '内容', '平台', '点赞', '收藏', '评论', '日期', '形态', '链接', '批次', '抓取时间', '本轮花费']
     const fresh = []
     for (const item of state.items ?? []) {
       const key = `${item.platform}:${item.id}`
@@ -577,6 +615,7 @@ export function apply(ctx, config = {}) {
         item.url || '',
         batch,
         stamp,
+        String((state.run?.costCny ?? 0).toFixed(4)),
       ])
     }
 
@@ -966,7 +1005,11 @@ export function apply(ctx, config = {}) {
     }
     const card = await buildDeepInsight(item, material)
     const state = await readState()
-    await writeState({ ...state, insights: { ...(state.insights ?? {}), [item.id]: card } })
+    {
+      // 重新读一次：generateText 期间已把本次调用记进 stats，别用旧快照覆盖
+      const fresh = await readState()
+      await writeState({ ...fresh, insights: { ...(fresh.insights ?? {}), [item.id]: card } })
+    }
     await writeBackCard(item, card)
     return card
   }
@@ -1112,7 +1155,10 @@ export function apply(ctx, config = {}) {
           at: new Date().toISOString(),
         }
         const merged = new Map((prev.items ?? []).map((i) => [`${i.platform}:${i.id}`, i]))
-        for (const item of items) merged.set(`${item.platform}:${item.id}`, item)
+        const runTopic = String(prev.topic || '').trim()
+        for (const item of items) {
+          merged.set(`${item.platform}:${item.id}`, { ...item, topic: runTopic })
+        }
         const allItems = [...merged.values()]
         const nextState = {
           ...prev,
@@ -1122,10 +1168,8 @@ export function apply(ctx, config = {}) {
           items: allItems,
           stats: {
             last: stats,
-            total: {
-              tokens: (prev.stats?.total?.tokens ?? 0) + totalTokens,
-              costCny: Number(((prev.stats?.total?.costCny ?? 0) + cost).toFixed(6)),
-            },
+            // total 由 recordUsage 按每次调用累加，这里不再重复加
+            total: prev.stats?.total ?? { tokens: 0, costCny: 0 },
           },
           run: { id: runId, status: 'ok', startedAt, finishedAt: new Date().toISOString(), count: items.length, total: allItems.length, ...stats },
         }
@@ -1165,9 +1209,13 @@ export function apply(ctx, config = {}) {
 
   // ---- 查询 ------------------------------------------------------------
 
-  function snapshot(state, { limit, platform, days, minLikes } = {}) {
+  function snapshot(state, { limit, platform, days, minLikes, topic, diversify, topics } = {}) {
     const now = Date.now()
     const rows = (state.items || []).filter((item) => {
+      if (topic && topic !== 'all') {
+        const t = String(item.topic ?? '')
+        if (t !== topic) return false
+      }
       if (platform && platform !== 'all' && item.platform !== PLATFORM_ALIAS[platform] && item.platform !== platform) return false
       if (Number(minLikes) > 0 && item.likes < Number(minLikes)) return false
       if (Number(days) > 0 && item.date) {
@@ -1176,12 +1224,45 @@ export function apply(ctx, config = {}) {
       }
       return true
     })
+    const allTopics = Object.keys(
+      (state.items || []).reduce((acc, i) => {
+        const t = String(i.topic ?? '').trim()
+        if (t) acc[t] = 1
+        return acc
+      }, {}),
+    )
+    let ordered = [...rows].sort((a, b) => (Number(b.score) || 0) - (Number(a.score) || 0))
+    if (diversify) {
+      // 按内容形态轮转，避免同一类内容霸榜
+      const buckets = new Map()
+      for (const row of ordered) {
+        const key = row.form || '其他'
+        if (!buckets.has(key)) buckets.set(key, [])
+        buckets.get(key).push(row)
+      }
+      const lists = [...buckets.values()]
+      const mixed = []
+      let idx = 0
+      while (mixed.length < ordered.length) {
+        let pushed = false
+        for (const list of lists) {
+          if (list[idx]) {
+            mixed.push(list[idx])
+            pushed = true
+          }
+        }
+        if (!pushed) break
+        idx += 1
+      }
+      ordered = mixed
+    }
     return {
       updatedAt: state.updatedAt ?? null,
       topic: state.topic ?? settings.topic,
+      topics: allTopics,
       keywords: state.keywords ?? [],
       total: rows.length,
-      items: rows.slice(0, Number(limit) > 0 ? Number(limit) : 20),
+      items: ordered.slice(0, Number(limit) > 0 ? Number(limit) : 20),
       insights: state.insights ?? {},
       stats: state.stats ?? null,
       base: state.base ?? null,
@@ -1202,6 +1283,8 @@ export function apply(ctx, config = {}) {
         platform: { type: 'string', enum: ['all', 'xhs', 'dy', 'bili'], description: '平台，默认 all' },
         days: { type: 'number', description: '只看最近 N 天发布，0 表示不限' },
         minLikes: { type: 'number', description: '最低点赞数，0 表示不限' },
+        topic: { type: 'string', description: '只看某个主题，all 表示全部' },
+        diversify: { type: 'boolean', description: '按内容形态轮转，避免同类霸榜' },
       },
     },
     output: {
@@ -1342,7 +1425,11 @@ export function apply(ctx, config = {}) {
       const item = (state.items || []).find((i) => i.id === key || i.url === key || i.title.includes(key))
       if (!item) throw new Error('榜单里没有匹配的内容')
       const card = await buildInsight(item)
-      await writeState({ ...state, insights: { ...(state.insights ?? {}), [item.id]: card } })
+      {
+      // 重新读一次：generateText 期间已把本次调用记进 stats，别用旧快照覆盖
+      const fresh = await readState()
+      await writeState({ ...fresh, insights: { ...(fresh.insights ?? {}), [item.id]: card } })
+    }
       await writeBackCard(item, card)
       return {
         title: item.title,
@@ -1595,12 +1682,13 @@ export function apply(ctx, config = {}) {
           platformCount: { type: 'number' },
           transport: { type: 'string' },
           transportError: { type: 'string' },
+          services: { type: 'string' },
         },
       },
       render: (_a, v) => [
         {
           type: 'text',
-          text: `连接=${v.connectionAvailable} 传输=${v.transport || 'none'}${v.transportError ? ' 错误=' + v.transportError : ''} 采集器=${v.crawlerReady}`,
+          text: `连接=${v.connectionAvailable} 传输=${v.transport || 'none'} 采集器=${v.crawlerReady} STT=${v.services || '(none)'}${v.transportError ? ' 错误=' + v.transportError : ''}`,
         },
       ],
     },
@@ -1614,7 +1702,17 @@ export function apply(ctx, config = {}) {
       } catch {
         /* 服务不存在时会抛 */
       }
+      const probe = ['speechToText', 'stt', 'asr', 'transcription']
+        .filter((name) => {
+          try {
+            return !!ctx.get(name)
+          } catch {
+            return false
+          }
+        })
+        .join(',')
       return {
+        services: probe || '(none)',
         connectionAvailable,
         rpcHandleAvailable,
         channelInstalled: !!disposeRoute,
@@ -1661,6 +1759,8 @@ export function apply(ctx, config = {}) {
         platform: payload?.platform,
         days: Number(payload?.days) || 0,
         minLikes: Number(payload?.minLikes) || 0,
+        topic: payload?.topic,
+        diversify: !!payload?.diversify,
       })
     },
     async scan(payload) {
@@ -1687,7 +1787,11 @@ export function apply(ctx, config = {}) {
       const cached = state.insights?.[item.id]
       if (cached && !payload?.refresh) return cached
       const card = await buildInsight(item)
-      await writeState({ ...state, insights: { ...(state.insights ?? {}), [item.id]: card } })
+      {
+      // 重新读一次：generateText 期间已把本次调用记进 stats，别用旧快照覆盖
+      const fresh = await readState()
+      await writeState({ ...fresh, insights: { ...(fresh.insights ?? {}), [item.id]: card } })
+    }
       return card
     },
     async meta() {

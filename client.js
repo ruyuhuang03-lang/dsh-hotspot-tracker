@@ -210,8 +210,10 @@ window.__ModuleLoader__.load({
     function Panel(props) {
       const ctx = props && props.ctx
       const [topic, setTopic] = useState('AI PPT')
-      const [state, setState] = useState({ items: [], total: 0, keywords: [], insights: {}, updatedAt: null })
+      const [state, setState] = useState({ items: [], total: 0, keywords: [], insights: {}, updatedAt: null, topics: [] })
       const [platform, setPlatform] = useState('all')
+      const [topicFilter, setTopicFilter] = useState('all')
+      const [diversify, setDiversify] = useState(true)
       const [days, setDays] = useState(0)
       const [minLikes, setMinLikes] = useState(0)
       const [loading, setLoading] = useState(true)
@@ -228,7 +230,7 @@ window.__ModuleLoader__.load({
       const load = useCallback(async () => {
         try {
           setError('')
-          const value = await call(ctx, 'state', { platform, days, minLikes, limit: 300 })
+          const value = await call(ctx, 'state', { platform, days, minLikes, topic: topicFilter, diversify, limit: 300 })
           setState(value)
           if (value.topic) setTopic(value.topic)
         } catch (e) {
@@ -236,7 +238,7 @@ window.__ModuleLoader__.load({
         } finally {
           setLoading(false)
         }
-      }, [ctx, platform, days, minLikes])
+      }, [ctx, platform, days, minLikes, topicFilter, diversify])
 
       useEffect(() => {
         load()
@@ -437,6 +439,22 @@ window.__ModuleLoader__.load({
               value: minLikes,
               onChange: (e) => setMinLikes(Number(e.target.value) || 0),
             }),
+          ),
+          h(
+            'select',
+            {
+              style: { ...S.input, flex: '0 0 140px', minWidth: 0 },
+              value: topicFilter,
+              onChange: (e) => setTopicFilter(e.target.value),
+            },
+            h('option', { value: 'all' }, '全部主题'),
+            (state.topics || []).map((t) => h('option', { key: t, value: t }, t)),
+          ),
+          h(
+            'label',
+            { style: { display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12, opacity: 0.75 } },
+            h('input', { type: 'checkbox', checked: diversify, onChange: (e) => setDiversify(e.target.checked) }),
+            '视角轮转',
           ),
         ),
         h(
