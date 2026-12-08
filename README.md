@@ -49,6 +49,38 @@ dsh plugin --profile <your-profile> add github:ruyuhuang03-lang/dsh-hotspot-trac
 3. 跑完自动去重写入多维表格，面板显示本轮 token 与花费
 4. 每条内容点「解读」（文案级，秒出）或「深读」（内容级）
 
+## 两种沉淀模式（重要）
+
+插件对「写到哪里」有两种语义，装之前先想清楚是哪种：
+
+| 模式 | 怎么做 | 结果 |
+| --- | --- | --- |
+| **单人用** | `baseToken` / `baseTableId` 留空 | 首次同步时**自动建一张自己的表**（名字「<主题> · 内容库」），owner 是你的账号 |
+| **多人共用** | 填别人的（或团队的）`baseToken` + `baseTableId` | 直接写进**那一张表**，所有人的数据合并靠 `平台:内容ID` 去重 |
+
+**注意：自动建表不会并入任何已有的表。** 想共用一份沉淀，必须显式填 token，而且表主得先把对方加成协作者（可编辑）。
+
+共用配置示例（`cordis.patch.yml` 里对应条目的 `config`）：
+
+```yaml
+- id: hotspot-tracker
+  name: '@local/hotspot-tracker'
+  config:
+    baseToken: NcElb3DmdazUAtsSUhxc2A0Bnxg
+    baseTableId: tblqLkFngrZ6qf9k
+```
+
+去重规则：同一内容只写一次，**已存在的行不会被更新**（指标是首次发现时的快照）。
+
+## 排错
+
+| 症状 | 原因 | 处理 |
+| --- | --- | --- |
+| 工具报「找不到 MediaCrawler」 | GUI 启动时工作目录不是项目目录，`./MediaCrawler` 探测不到 | 设 `crawlerDir` 配置或 `MEDIACRAWLER_DIR` 环境变量 |
+| 写入多维表格失败 / 字段不存在 | 表是早版本建的，缺新列 | 用插件自动建表，或手工补「内容」等新列 |
+| 抓取 0 条、面板显示「可能是平台限流」 | 抖音连续搜 5-6 词后会频控 | 等 5 分钟（插件会自动重试一次），或减少单轮词数 |
+| lark-cli 报 need_user_authorization | 用户 token 过期（约 2 小时） | `lark-cli auth login` 重新授权 |
+
 ## Agent 工具
 
 `hotspot_topic`、`hotspot_trend`、`hotspot_scan`、`hotspot_status`、`hotspot_insight`、`hotspot_deep`、`hotspot_sync`、`hotspot_diag`
