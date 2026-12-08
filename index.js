@@ -386,6 +386,7 @@ export function apply(ctx, config = {}) {
     { name: '主题', type: 'text' },
     { name: '关键词', type: 'text' },
     { name: '标题', type: 'text' },
+    { name: '内容', type: 'text' },
     { name: '平台', type: 'select', options: [{ name: '小红书' }, { name: '抖音' }, { name: 'B站' }] },
     { name: '点赞', type: 'number' },
     { name: '收藏', type: 'number' },
