@@ -48,6 +48,7 @@ dsh plugin --profile <your-profile> add github:ruyuhuang03-lang/dsh-hotspot-trac
 2. 点「立即抓取」（三平台约 10-20 分钟）
 3. 跑完自动去重写入多维表格，面板显示本轮 token 与花费
 4. 每条内容点「解读」（文案级，秒出）或「深读」（内容级）
+   - 深读会按可用材料自动升级：笔记正文/视频文案 → B站 AI 字幕 → **本机语音识别（离线免费）** → linkdigest（可选付费）
 
 ## 两种沉淀模式（重要）
 
@@ -89,7 +90,7 @@ dsh plugin --profile <your-profile> add github:ruyuhuang03-lang/dsh-hotspot-trac
 
 - 抓取依赖本机 Python 环境与 Chrome；插件只编排，不内置采集器
 - 小红书 / B站 需要登录态；未登录时该平台会停在扫码等待并超时
-- 小红书短视频、抖音视频若没有文案，**没有免费的口播级转写**，需 linkdigest（$0.02/credit）或本地 whisper
+- 小红书短视频、抖音视频若没有文案，会走**本机语音识别**（DSH 自带 SenseVoice，离线免费）逐段转写后出拆解卡；转写按 20 秒切片，10 分钟视频约 30 段，耗时几分钟
 - 数据只在每轮结束时刷新，不做逐条推送
 - 指标是「首次发现时」快照，不做回刷
 

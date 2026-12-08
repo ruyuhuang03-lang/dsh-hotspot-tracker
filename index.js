@@ -9,7 +9,7 @@
  * 抓取仍由本机 MediaCrawler 子进程完成，插件只做编排、筛选与解读。
  */
 import { spawn } from 'node:child_process'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import path from 'node:path'
@@ -32,6 +32,10 @@ const DEFAULTS = {
   dyMaxKeywords: 5,
   // 抓到 0 条时自动等几分钟重试
   autoRetryMinutes: 5,
+  // 本地语音识别：用 DSH 自带 speechToText（sensevoice-local），离线免费
+  ffmpegPath: '',
+  sttLanguage: 'zh',
+  sttMaxSeconds: 600,
   // 飞书：lark-cli 留空则从 PATH 自动找；Base 留空则首次同步时自动创建
   larkCli: '',
   baseToken: '',
@@ -118,6 +122,7 @@ function parseReportCsv(text) {
     keyword: ix('关键词'),
     url: ix('链接'),
     desc: ix('描述'),
+    videoUrl: ix('视频地址'),
   }
   const rows = []
   for (const line of lines.slice(1)) {
@@ -141,6 +146,7 @@ function parseReportCsv(text) {
       keyword: c[col.keyword] ?? '',
       url,
       desc: c[col.desc] ?? '',
+      videoUrl: col.videoUrl >= 0 ? c[col.videoUrl] ?? '' : '',
     })
   }
   return rows
@@ -266,6 +272,17 @@ export function apply(ctx, config = {}) {
     return list.find((p) => existsSync(p)) ?? ''
   }
 
+  function detectFfmpeg() {
+    const candidates = [
+      '/opt/homebrew/bin/ffmpeg',
+      '/usr/local/bin/ffmpeg',
+      '/usr/bin/ffmpeg',
+      path.join(homedir(), '.dsh/bili-whale/bin/ffmpeg'),
+    ]
+    return candidates.find((p) => existsSync(p)) ?? 'ffmpeg'
+  }
+
+  settings.ffmpegPath = settings.ffmpegPath || detectFfmpeg()
   settings.crawlerDir = settings.crawlerDir || detectCrawlerDir()
   // 升级场景 / 探测失败时，认状态文件里记录过的采集器目录
   if (!settings.crawlerDir) {
@@ -977,6 +994,82 @@ export function apply(ctx, config = {}) {
     return { total: todo.length }
   }
 
+  /** 下载视频音轨并用 DSH 自带 STT 转逐字稿（离线、免费）。 */
+  async function transcribeItem(item) {
+    const stt = ctx.get('speechToText')
+    if (!stt) throw new Error('当前宿主没有语音识别服务（speechToText）')
+    const src = String(item.videoUrl ?? '').trim()
+    if (!src) throw new Error('这条没有视频地址，无法转写')
+    const dir = path.join(tmpdir(), `hotspot-stt-${Date.now()}`)
+    await mkdir(dir, { recursive: true })
+    const wav = path.join(dir, 'audio.wav')
+    try {
+      // 直接让 ffmpeg 从远端拉流并只取音轨，避免整段视频落盘
+      const referer = item.platform === '小红书' ? 'https://www.xiaohongshu.com/' : item.platform === '抖音' ? 'https://www.douyin.com/' : 'https://www.bilibili.com/'
+      const ff = await runProcess(settings.ffmpegPath, [
+        '-y',
+        '-user_agent', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/124 Safari/537.36',
+        '-headers', `Referer: ${referer}\r\n`,
+        '-i', src,
+        '-vn', '-ac', '1', '-ar', '16000', '-t', String(Number(settings.sttMaxSeconds) || 600),
+        '-f', 'wav', wav,
+      ], { timeoutMs: 300_000 })
+      if (!existsSync(wav)) throw new Error(`拉流/转码失败：${(ff.output || '').slice(-160)}`)
+      const whole = await readFile(wav)
+      // 只取 PCM 数据，重建规范 44 字节头（provider 只认 canonical WAV）
+      let dataStart = -1
+      for (let i = 12; i + 8 < whole.length; i += 1) {
+        if (whole.toString('ascii', i, i + 4) === 'data') {
+          dataStart = i + 8
+          break
+        }
+      }
+      if (dataStart < 0) throw new Error('WAV 里找不到 data 块')
+      const pcm = whole.subarray(dataStart)
+      const makeWav = (buf) => {
+        const head = Buffer.alloc(44)
+        head.write('RIFF', 0, 'ascii')
+        head.writeUInt32LE(36 + buf.length, 4)
+        head.write('WAVE', 8, 'ascii')
+        head.write('fmt ', 12, 'ascii')
+        head.writeUInt32LE(16, 16)
+        head.writeUInt16LE(1, 20)
+        head.writeUInt16LE(1, 22)
+        head.writeUInt32LE(16000, 24)
+        head.writeUInt32LE(32000, 28)
+        head.writeUInt16LE(2, 32)
+        head.writeUInt16LE(16, 34)
+        head.write('data', 36, 'ascii')
+        head.writeUInt32LE(buf.length, 40)
+        return new Uint8Array(Buffer.concat([head, buf]))
+      }
+      const chunkBytes = 20 * 32000
+      const pieces = []
+      for (let offset = 0; offset < pcm.length; offset += chunkBytes) {
+        const len = Math.min(chunkBytes, pcm.length - offset) & ~1
+        if (len > 0) pieces.push(makeWav(pcm.subarray(offset, offset + len)))
+      }
+      const texts = []
+      let totalSeconds = 0
+      for (const piece of pieces) {
+        const controller = new AbortController()
+        const timer = setTimeout(() => controller.abort(), 5 * 60_000)
+        try {
+          const spec = stt.resolve({ audio: piece, language: String(settings.sttLanguage || 'zh') })
+          const result = await stt.transcribe(spec, controller.signal)
+          totalSeconds += Number(result?.audioSeconds) || 0
+          const t = String(result?.text ?? '').trim()
+          if (t) texts.push(t)
+        } finally {
+          clearTimeout(timer)
+        }
+      }
+      return { text: texts.join('\n'), seconds: totalSeconds }
+    } finally {
+      await rm(dir, { recursive: true, force: true }).catch(() => {})
+    }
+  }
+
   /** 深读一条内容并把结果写进缓存；工具与 RPC 共用这一份实现。 */
   async function performDeepRead(item) {
     let material = null
@@ -990,6 +1083,16 @@ export function apply(ctx, config = {}) {
         material = await biliTranscript(item.url)
       } catch (error) {
         log.warn(`[hotspot] bili transcript failed: ${error?.message ?? error}`)
+      }
+    }
+    if (!material && item?.videoUrl) {
+      try {
+        const t = await transcribeItem(item)
+        if (t.text && t.text.length > 20) {
+          material = { text: t.text, source: `口播转写（本地 STT，${Math.round(t.seconds)}s）` }
+        }
+      } catch (error) {
+        log.warn(`[hotspot] 本地转写失败：${error?.message ?? error}`)
       }
     }
     if (!material) {
@@ -1568,6 +1671,55 @@ export function apply(ctx, config = {}) {
     },
   }
 
+  const transcribeTool = {
+    name: 'hotspot_transcribe',
+    description: '用本机语音识别（DSH 自带 sensevoice，离线免费）把一条视频口播转成文字。传入视频地址，或榜单里的内容 id/标题片段。',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['id'],
+      properties: {
+        id: { type: 'string', description: '榜单内容 id（原始链接）或标题片段；也可直接传视频 URL' },
+      },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['text'],
+        properties: {
+          text: { type: 'string' },
+          seconds: { type: 'number' },
+          source: { type: 'string' },
+        },
+      },
+      render: (_a, v) =>
+        v.text
+          ? [{ type: 'text', text: `转写完成（${Math.round(v.seconds || 0)}s，${v.source}）：\n${v.text.slice(0, 1200)}` }]
+          : [{ type: 'text', text: '没有识别到语音内容。' }],
+    },
+    async execute(args) {
+      const raw = String(args?.id ?? '').trim()
+      if (/^https?:\/\//i.test(raw) && !/bilibili|xiaohongshu|douyin/i.test(raw)) {
+        throw new Error('请传榜单内容 id 或视频页面 URL')
+      }
+      let item
+      if (/^https?:\/\//i.test(raw) && /(douyin|xhscdn|xiaohongshu|bilibili)/i.test(raw)) {
+        // 直接给的是媒体/页面地址：当作视频源
+        item = { videoUrl: raw, platform: /douyin/i.test(raw) ? '抖音' : /xiaohongshu|xhscdn/i.test(raw) ? '小红书' : 'B站' }
+      } else {
+        const state = await readState()
+        item = (state.items || []).find((i) => i.id === raw || i.url === raw || String(i.title || '').includes(raw))
+      }
+      if (!item) throw new Error('没找到这条内容')
+      const out = await transcribeItem(item)
+      const text = String(out.text ?? '')
+      const value = { text, seconds: Number(out.seconds) || 0, source: '本地 STT（sensevoice）' }
+      if (!text) delete value.source
+      return value
+    },
+  }
+
   const backfillTool = {
     name: 'hotspot_backfill',
     description: '批量补齐多维表格的「AI拆解」列：已有缓存的直接回写，其余逐条生成（后台跑，用 hotspot_status 看进度）。',
@@ -1731,7 +1883,7 @@ export function apply(ctx, config = {}) {
   }
 
   ctx.effect(() => {
-    const disposers = [trendTool, topicTool, insightTool, deepTool, flywheelTool, backfillTool, scanTool, statusTool, diagTool, docTool].map((tool) => ctx.tools.register(tool))
+    const disposers = [trendTool, topicTool, insightTool, deepTool, transcribeTool, flywheelTool, backfillTool, scanTool, statusTool, diagTool, docTool].map((tool) => ctx.tools.register(tool))
     return () => {
       for (const dispose of disposers) {
         try {
