@@ -9,3 +9,4 @@ feishu-section.xml
 logs/
 browser_data/
 .venv/
+*.tgz

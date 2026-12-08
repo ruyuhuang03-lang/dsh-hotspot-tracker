@@ -1,7 +1,6 @@
 {
   "name": "dsh-hotspot-tracker",
   "version": "0.1.0",
-  "private": true,
   "type": "module",
   "description": "热点追踪器：输入主题 → AI 生成关键词 → 抓取小红书/抖音/B站 → 去重写入飞书多维表格 → 内容级拆解（本地语音识别，离线免费）",
   "exports": {
