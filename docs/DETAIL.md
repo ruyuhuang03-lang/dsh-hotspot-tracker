@@ -58,10 +58,18 @@
 
 - 快照：`$DSH_HOME/hotspot-tracker/state.json`
 - 关键词会同步写进采集器的 `config/base_config.py`，改词不必手改文件
-- 配置项（`cordis.patch.yml` 的 `config`）：`crawlerDir`、`pythonBin`、`keywords`、`platforms`、`maxItems`、`platformTimeoutMs`
+- 配置项（`cordis.patch.yml` 的 `config`）按用途分组：
+  - 采集：`crawlerDir`（留空自动探测）、`pythonBin`、`topic`、`keywords`、`platforms`、`maxItems`、`platformTimeoutMs`、`dyMaxKeywords`、`autoRetryMinutes`
+  - 转写：`ffmpegPath`（留空自动探测）、`sttLanguage`、`sttMaxSeconds`
+  - 飞书：`larkCli`、`baseToken`、`baseTableId`、`baseUrl`（后三者留空则首次同步自动建表）
+  - 深读兜底：`linkdigestBase`、`linkdigestKey`、`chromePath`、`biliProfileDir`
+  - 计价：`priceInputPerM`、`priceOutputPerM`
 
 ## 已知限制
 
 - 抓取依赖本机 Python 环境与 Chrome，单轮耗时取决于平台数量与网络；插件只做编排，抓取失败时会在面板上显示失败原因。
 - 小红书、B站需要登录态；未登录时该平台会停在扫码等待，超时后本轮标记失败。
+- 抖音连续搜 5–6 个词会被限流返回空，默认一轮只用 5 个词。
+- 本地语音识别按 20 秒切片，单条默认最多转 30 分钟（`sttMaxSeconds`）；超限会在材料来源里标注「后半段未转」，不静默丢弃。
+- linkdigest 是无 key 时的付费兜底（每天 2 次免费摘要），不配 key 也能用前三层材料。
 - 数据只在刷新后更新，抓取过程中不会逐条推送。
